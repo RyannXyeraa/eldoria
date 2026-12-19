@@ -21,6 +21,7 @@ jobs:
         run: |
           docker run --rm \
             -v "$PWD:/root/src" \
+            -v "$PWD/keystore/debug.keystore:/root/.android/debug.keystore" \
             -w /root/src \
             notfl3/cargo-apk \
             /bin/bash -lc \
