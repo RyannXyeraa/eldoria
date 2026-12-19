@@ -12,7 +12,7 @@ macroquad = "0.4.16"
 [package.metadata.android]
 package_name = "com.rian.eldoria"
 label = "Eldoria"
-assets = "assets/"
+#assets = "assets/"
 build_targets = ["aarch64-linux-android"]
 min_sdk_version = 26
 target_sdk_version = 35
