@@ -77,10 +77,9 @@ impl Game {
         self.fx.update(dt);
         self.shake = (self.shake - 12.0 * dt).max(0.0);
 
-        // Kamera mengikuti pemain dengan halus
-        let target = self.player.pos - vec2(0.0, 6.0);
-        let k = (8.0 * dt).min(1.0);
-        self.cam += (target - self.cam) * k;
+        // Kamera mengunci ke pemain (tanpa lerp). Lerp + pembulatan piksel membuat
+        // selisih posisi kamera dan sprite berganti-ganti +-1 piksel, jadi terlihat geter.
+        self.cam = self.player.pos - vec2(0.0, 6.0);
     }
 
     fn player_attack(&mut self) {

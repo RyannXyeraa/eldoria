@@ -19,7 +19,9 @@ impl View {
         let scale = (sh / 176.0).round().max(1.0);
         let size = vec2(sw / scale, sh / scale);
 
-        let mut origin = cam_center - size / 2.0;
+        // Bulatkan pusat kamera dulu, lalu kurangi offset bulat. Dengan begitu posisi
+        // pemain di layar konstan dan tidak berkedip saat bergerak.
+        let mut origin = cam_center.round() - (size / 2.0).floor();
 
         origin.x = if map_px.x <= size.x {
             (map_px.x - size.x) / 2.0
