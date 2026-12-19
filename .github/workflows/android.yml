@@ -26,6 +26,7 @@ jobs:
             /bin/bash -lc \
             'rustup update stable &&
              rustup default stable &&
+             rustup target add aarch64-linux-android &&
              rustc --version &&
              cargo quad-apk build --release'
 
