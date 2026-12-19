@@ -1,0 +1,9 @@
+/target/
+*.apk
+*.aab
+
+.idea/
+.vscode/
+
+.DS_Store
+Thumbs.db
