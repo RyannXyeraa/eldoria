@@ -13,6 +13,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Prepare Cargo.lock
+        run: |
+          sed -i 's/^version = 4$/version = 3/' Cargo.lock
+
       - name: Build APK
         run: |
           docker run --rm \
