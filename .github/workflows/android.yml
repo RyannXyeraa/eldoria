@@ -23,7 +23,11 @@ jobs:
             -v "$PWD:/root/src" \
             -w /root/src \
             notfl3/cargo-apk \
-            cargo quad-apk build --release
+            /bin/bash -lc \
+            'rustup update stable &&
+             rustup default stable &&
+             rustc --version &&
+             cargo quad-apk build --release'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
