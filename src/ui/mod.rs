@@ -1,1 +1,2 @@
-pub mod joystick;
+pub mod controls;
+pub mod hud;

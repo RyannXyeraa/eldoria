@@ -1,7 +1,9 @@
+mod art;
 mod entities;
 mod game;
 mod systems;
 mod ui;
+mod util;
 
 use game::Game;
 use macroquad::prelude::*;
