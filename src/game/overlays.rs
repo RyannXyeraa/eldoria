@@ -575,7 +575,7 @@ impl Game {
         text_shadow(name, bx.x + sh * 0.035, bx.y + sh * 0.075, sh * 0.05, gold());
 
         let size = sh * 0.045;
-        let wrapped = wrap_text(lines[page], bx.w - sh * 0.07, size);
+        let wrapped = wrap_lines(lines[page], bx.w - sh * 0.07, size);
         for (k, l) in wrapped.iter().enumerate() {
             text_shadow(
                 l,

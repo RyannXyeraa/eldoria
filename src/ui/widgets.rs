@@ -105,7 +105,7 @@ pub fn button(input: &Input, r: Rect, label: &str, enabled: bool) -> bool {
 }
 
 /// Pecah teks menjadi beberapa baris sesuai lebar maksimum.
-pub fn wrap_text(text: &str, max_w: f32, size: f32) -> Vec<String> {
+pub fn wrap_lines(text: &str, max_w: f32, size: f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
 
