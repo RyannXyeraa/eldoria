@@ -1,7 +1,11 @@
+use std::collections::HashMap;
+
 use macroquad::prelude::*;
 
 use crate::art::*;
+use crate::entities::npc::NpcKind;
 use crate::game::view::View;
+use crate::items::{Item, Stack};
 use crate::util::hash;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -14,12 +18,47 @@ pub enum Tile {
     Wall,
     Floor,
     Tree,
+    Planks,
+    WoodFloor,
+    Door,
+    Chest,
+    Rock,
 }
 
 impl Tile {
     pub fn solid(self) -> bool {
-        matches!(self, Tile::Tree | Tile::Water | Tile::Wall)
+        matches!(
+            self,
+            Tile::Tree | Tile::Water | Tile::Wall | Tile::Planks | Tile::Chest | Tile::Rock
+        )
     }
+
+    /// Penghalang untuk menentukan ruangan tertutup (pintu dianggap tertutup).
+    pub fn barrier(self) -> bool {
+        matches!(self, Tile::Wall | Tile::Planks | Tile::Door)
+    }
+
+    /// Tile yang boleh ditimpa saat menaruh block.
+    pub fn open_ground(self) -> bool {
+        matches!(
+            self,
+            Tile::Grass
+                | Tile::Grass2
+                | Tile::Flower
+                | Tile::Path
+                | Tile::Floor
+                | Tile::WoodFloor
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct BreakInfo {
+    pub item: Item,
+    pub count: u16,
+    pub time: f32,
+    pub becomes: Tile,
+    pub color: Color,
 }
 
 pub struct Map {
@@ -30,10 +69,28 @@ pub struct Map {
     pub start: Vec2,
     /// Titik muncul slime, dalam piksel dunia.
     pub spawns: Vec<Vec2>,
+    pub npc_spawns: Vec<(NpcKind, Vec2)>,
+    pub chests: HashMap<(i32, i32), Vec<Option<Stack>>>,
+    pub roofs_dirty: bool,
+    /// Per tile: id ruangan tertutup (hanya untuk tile bagian dalam), -1 = tidak ada.
+    interior: Vec<i32>,
+    /// Per tile: id ruangan yang atapnya menutupi tile ini, -1 = tidak ada atap.
+    roof: Vec<i32>,
+    roof_alpha: Vec<f32>,
+}
+
+fn chest_loot(items: &[(Item, u16)]) -> Vec<Option<Stack>> {
+    let mut slots: Vec<Option<Stack>> = vec![None; 12];
+    for (i, &(item, count)) in items.iter().enumerate() {
+        if i < slots.len() {
+            slots[i] = Some(Stack { item, count });
+        }
+    }
+    slots
 }
 
 impl Map {
-    /// Peta pertama: padang rumput, danau, jalan setapak, dan reruntuhan batu.
+    /// Peta pertama: padang rumput, danau, jalan setapak, pondok, dan reruntuhan batu.
     pub fn generate() -> Map {
         let w: i32 = 48;
         let h: i32 = 32;
@@ -56,7 +113,7 @@ impl Map {
             }
         }
 
-        // Pohon acak berkelompok (kecuali di sekitar titik awal)
+        // Pohon dan batu acak (kecuali di sekitar titik awal)
         for y in 0..h {
             for x in 0..w {
                 let near_start = (x - start_tile.0).abs() <= 5 && (y - start_tile.1).abs() <= 4;
@@ -68,6 +125,8 @@ impl Map {
                 let r = hash(x, y, 5) % 100;
                 if (blob && r < 55) || r < 3 {
                     tiles[at(x, y)] = Tile::Tree;
+                } else if hash(x, y, 13) % 100 < 3 {
+                    tiles[at(x, y)] = Tile::Rock;
                 }
             }
         }
@@ -94,10 +153,24 @@ impl Map {
             }
         }
 
+        // Pondok kayu: bersihkan area, lalu bangun dinding, lantai, dan pintu
+        for y in 5..=12 {
+            for x in 3..=11 {
+                tiles[at(x, y)] = Tile::Grass;
+            }
+        }
+        for y in 6..=11 {
+            for x in 4..=10 {
+                let edge = x == 4 || x == 10 || y == 6 || y == 11;
+                tiles[at(x, y)] = if edge { Tile::Planks } else { Tile::WoodFloor };
+            }
+        }
+        tiles[at(7, 11)] = Tile::Door;
+
         // Reruntuhan: bersihkan pohon di sekitarnya, lalu bangun lantai + dinding
         for y in 19..=27 {
             for x in 28..=39 {
-                if tiles[at(x, y)] == Tile::Tree {
+                if tiles[at(x, y)] == Tile::Tree || tiles[at(x, y)] == Tile::Rock {
                     tiles[at(x, y)] = Tile::Grass;
                 }
             }
@@ -140,6 +213,28 @@ impl Map {
                 tiles[at(x, y)] = Tile::Path;
             }
         }
+        // Jalan dari pintu pondok ke jalan utama
+        for y in 12..=14 {
+            tiles[at(7, y)] = Tile::Path;
+        }
+
+        // Peti
+        let mut chests: HashMap<(i32, i32), Vec<Option<Stack>>> = HashMap::new();
+        tiles[at(5, 7)] = Tile::Chest;
+        chests.insert(
+            (5, 7),
+            chest_loot(&[
+                (Item::Wood, 8),
+                (Item::Coin, 3),
+                (Item::Potion, 1),
+                (Item::Door, 1),
+            ]),
+        );
+        tiles[at(31, 22)] = Tile::Chest;
+        chests.insert(
+            (31, 22),
+            chest_loot(&[(Item::Stone, 10), (Item::Coin, 5), (Item::Potion, 2)]),
+        );
 
         // Titik muncul slime
         let mut spawns: Vec<Vec2> = Vec::new();
@@ -173,25 +268,105 @@ impl Map {
             spawns.push(p);
         }
 
-        Map {
+        let npc_spawns = vec![
+            (NpcKind::Elder, vec2(15.0 * TILE + 8.0, 13.0 * TILE + 12.0)),
+            (NpcKind::Merchant, vec2(8.0 * TILE + 8.0, 8.0 * TILE + 12.0)),
+        ];
+
+        let mut map = Map {
             w,
             h,
             tiles,
             start: vec2(13.0 * TILE, 16.0 * TILE),
             spawns,
-        }
+            npc_spawns,
+            chests,
+            roofs_dirty: true,
+            interior: Vec::new(),
+            roof: Vec::new(),
+            roof_alpha: Vec::new(),
+        };
+        map.recompute_roofs();
+        map
+    }
+
+    pub fn in_bounds(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && x < self.w && y < self.h
     }
 
     pub fn get(&self, x: i32, y: i32) -> Tile {
-        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+        if !self.in_bounds(x, y) {
             Tile::Tree
         } else {
             self.tiles[(y * self.w + x) as usize]
         }
     }
 
+    pub fn set(&mut self, x: i32, y: i32, t: Tile) {
+        if self.in_bounds(x, y) {
+            let i = (y * self.w + x) as usize;
+            self.tiles[i] = t;
+            self.roofs_dirty = true;
+        }
+    }
+
     pub fn pixel_size(&self) -> Vec2 {
         vec2(self.w as f32 * TILE, self.h as f32 * TILE)
+    }
+
+    /// Info penghancuran block (None = tidak bisa dihancurkan).
+    pub fn break_info(&self, x: i32, y: i32) -> Option<BreakInfo> {
+        if !self.in_bounds(x, y) {
+            return None;
+        }
+
+        let c = |r: u8, g: u8, b: u8| Color::from_rgba(r, g, b, 255);
+
+        match self.get(x, y) {
+            Tile::Tree => Some(BreakInfo {
+                item: Item::Wood,
+                count: 2,
+                time: 1.2,
+                becomes: Tile::Grass,
+                color: c(70, 130, 70),
+            }),
+            Tile::Rock => Some(BreakInfo {
+                item: Item::Stone,
+                count: 2,
+                time: 1.0,
+                becomes: Tile::Grass,
+                color: c(150, 150, 164),
+            }),
+            Tile::Wall => Some(BreakInfo {
+                item: Item::Stone,
+                count: 1,
+                time: 1.4,
+                becomes: Tile::Floor,
+                color: c(130, 130, 148),
+            }),
+            Tile::Planks => Some(BreakInfo {
+                item: Item::Wood,
+                count: 1,
+                time: 0.7,
+                becomes: Tile::Grass,
+                color: c(160, 112, 70),
+            }),
+            Tile::Door => Some(BreakInfo {
+                item: Item::Door,
+                count: 1,
+                time: 0.4,
+                becomes: Tile::Path,
+                color: c(150, 104, 62),
+            }),
+            Tile::WoodFloor => Some(BreakInfo {
+                item: Item::WoodFloor,
+                count: 1,
+                time: 0.25,
+                becomes: Tile::Grass,
+                color: c(180, 136, 90),
+            }),
+            _ => None,
+        }
     }
 
     pub fn rect_blocked(&self, x: f32, y: f32, w: f32, h: f32) -> bool {
@@ -228,6 +403,122 @@ impl Map {
         p
     }
 
+    // -----------------------------------------------------------------------
+    // Atap / ruangan tertutup
+    // -----------------------------------------------------------------------
+
+    /// Cari ruangan tertutup (dikelilingi dinding/kayu/pintu, kecil, tidak menyentuh tepi peta).
+    pub fn recompute_roofs(&mut self) {
+        let n = (self.w * self.h) as usize;
+        let mut comp = vec![-1i32; n];
+        let mut interior = vec![-1i32; n];
+        let mut next: i32 = 0;
+
+        for start in 0..n {
+            if comp[start] != -1 || self.tiles[start].barrier() {
+                continue;
+            }
+
+            let id = next;
+            next += 1;
+            comp[start] = id;
+
+            let mut stack = vec![start];
+            let mut members: Vec<usize> = Vec::new();
+            let mut touches_edge = false;
+
+            while let Some(i) = stack.pop() {
+                members.push(i);
+                let x = (i as i32) % self.w;
+                let y = (i as i32) / self.w;
+
+                if x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1 {
+                    touches_edge = true;
+                }
+
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if !self.in_bounds(nx, ny) {
+                        continue;
+                    }
+                    let ni = (ny * self.w + nx) as usize;
+                    if comp[ni] == -1 && !self.tiles[ni].barrier() {
+                        comp[ni] = id;
+                        stack.push(ni);
+                    }
+                }
+            }
+
+            if !touches_edge && members.len() <= 300 {
+                for m in members {
+                    interior[m] = id;
+                }
+            }
+        }
+
+        // Atap menutupi bagian dalam + dinding yang menempel (kecuali pintu)
+        let mut roof = interior.clone();
+        for i in 0..n {
+            if !self.tiles[i].barrier() || self.tiles[i] == Tile::Door {
+                continue;
+            }
+
+            let x = (i as i32) % self.w;
+            let y = (i as i32) / self.w;
+
+            'search: for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if !self.in_bounds(nx, ny) {
+                        continue;
+                    }
+                    let r = interior[(ny * self.w + nx) as usize];
+                    if r >= 0 {
+                        roof[i] = r;
+                        break 'search;
+                    }
+                }
+            }
+        }
+
+        self.interior = interior;
+        self.roof = roof;
+        self.roof_alpha = vec![1.0; next as usize];
+        self.roofs_dirty = false;
+    }
+
+    pub fn region_at(&self, tx: i32, ty: i32) -> i32 {
+        if !self.in_bounds(tx, ty) || self.interior.is_empty() {
+            return -1;
+        }
+        self.interior[(ty * self.w + tx) as usize]
+    }
+
+    /// Atap ruangan tempat pemain berada memudar; atap lainnya tetap terlihat.
+    pub fn update_roof_alpha(&mut self, ptx: i32, pty: i32, dt: f32, snap: bool) {
+        let pr = self.region_at(ptx, pty);
+
+        for (r, a) in self.roof_alpha.iter_mut().enumerate() {
+            let target = if r as i32 == pr { 0.0 } else { 1.0 };
+            if snap {
+                *a = target;
+            } else {
+                let step = 5.0 * dt;
+                if *a < target {
+                    *a = (*a + step).min(target);
+                } else {
+                    *a = (*a - step).max(target);
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Menggambar
+    // -----------------------------------------------------------------------
+
     fn visible(&self, view: &View, extra_bottom: i32) -> (i32, i32, i32, i32) {
         let x0 = ((view.origin.x / TILE).floor() as i32).max(0);
         let y0 = ((view.origin.y / TILE).floor() as i32).max(0);
@@ -258,6 +549,11 @@ impl Map {
                     }
                     Tile::Wall => T_WALL,
                     Tile::Floor => T_FLOOR,
+                    Tile::Planks => T_PLANKS,
+                    Tile::WoodFloor => T_WOODFLOOR,
+                    Tile::Door => T_DOOR,
+                    Tile::Chest => T_CHEST,
+                    Tile::Rock => T_ROCK,
                 };
 
                 let s = view.to_screen(vec2(tx as f32 * TILE, ty as f32 * TILE));
@@ -266,6 +562,42 @@ impl Map {
                     s.x,
                     s.y,
                     WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(vec2(size, size)),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    }
+
+    /// Atap bangunan (digambar paling akhir, di atas entitas).
+    pub fn draw_roofs(&self, view: &View, art: &Art) {
+        if self.roof.is_empty() {
+            return;
+        }
+
+        let (x0, y0, x1, y1) = self.visible(view, 0);
+        let size = TILE * view.scale;
+
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                let r = self.roof[(ty * self.w + tx) as usize];
+                if r < 0 {
+                    continue;
+                }
+
+                let a = self.roof_alpha[r as usize];
+                if a < 0.01 {
+                    continue;
+                }
+
+                let s = view.to_screen(vec2(tx as f32 * TILE, ty as f32 * TILE));
+                draw_texture_ex(
+                    &art.roof,
+                    s.x,
+                    s.y,
+                    Color::new(1.0, 1.0, 1.0, a),
                     DrawTextureParams {
                         dest_size: Some(vec2(size, size)),
                         ..Default::default()

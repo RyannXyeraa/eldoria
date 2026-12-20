@@ -1,11 +1,14 @@
+mod app;
 mod art;
 mod entities;
 mod game;
+mod items;
+mod settings;
 mod systems;
 mod ui;
 mod util;
 
-use game::Game;
+use app::App;
 use macroquad::prelude::*;
 
 fn window_conf() -> Conf {
@@ -18,13 +21,12 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let mut game = Game::new();
+    let mut app = App::new();
 
     loop {
         let dt = get_frame_time().min(0.05);
 
-        game.update(dt);
-        game.draw();
+        app.frame(dt);
 
         next_frame().await;
     }

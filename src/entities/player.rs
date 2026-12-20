@@ -16,6 +16,25 @@ pub enum Facing {
 }
 
 impl Facing {
+    /// Arah hadap dari sebuah vektor; kalau vektor ~nol, pakai arah `fallback`.
+    pub fn from_vec(v: Vec2, fallback: Facing) -> Facing {
+        if v.length() < 0.001 {
+            return fallback;
+        }
+
+        if v.x.abs() > v.y.abs() {
+            if v.x < 0.0 {
+                Facing::Left
+            } else {
+                Facing::Right
+            }
+        } else if v.y < 0.0 {
+            Facing::Up
+        } else {
+            Facing::Down
+        }
+    }
+
     pub fn dir(self) -> Vec2 {
         match self {
             Facing::Down => vec2(0.0, 1.0),
@@ -36,7 +55,7 @@ impl Facing {
     }
 
     /// Indeks baris di sheet hero (kanan memakai baris kiri + flip).
-    fn hero_row(self) -> i32 {
+    pub fn hero_row(self) -> i32 {
         match self {
             Facing::Down => 0,
             Facing::Up => 1,
@@ -53,6 +72,8 @@ pub struct Player {
     pub max_hp: i32,
     pub invuln: f32,
     pub attack_timer: f32,
+    /// Mode hardcore: tidak hidup kembali setelah mati.
+    pub permadeath: bool,
     spawn: Vec2,
     speed: f32,
     attack_cd: f32,
@@ -71,6 +92,7 @@ impl Player {
             max_hp: 5,
             invuln: 0.0,
             attack_timer: 0.0,
+            permadeath: false,
             spawn: pos,
             speed: 68.0,
             attack_cd: 0.0,
@@ -105,7 +127,7 @@ impl Player {
         if self.is_dead() {
             self.moving = false;
             self.dead_timer -= dt;
-            if self.dead_timer <= 0.0 {
+            if self.dead_timer <= 0.0 && !self.permadeath {
                 self.revive();
             }
             return false;
@@ -113,17 +135,7 @@ impl Player {
 
         // Arah hadap hanya berubah saat tidak sedang menebas
         if dir.length() > 0.1 && self.attack_timer <= 0.0 {
-            self.facing = if dir.x.abs() > dir.y.abs() {
-                if dir.x < 0.0 {
-                    Facing::Left
-                } else {
-                    Facing::Right
-                }
-            } else if dir.y < 0.0 {
-                Facing::Up
-            } else {
-                Facing::Down
-            };
+            self.facing = Facing::from_vec(dir, self.facing);
         }
 
         let mut swing = false;

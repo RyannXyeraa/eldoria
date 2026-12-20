@@ -1,86 +1,31 @@
 use macroquad::prelude::*;
 
-const MOUSE_ID: u64 = u64::MAX;
+use crate::ui::hud::Layout;
+use crate::ui::input::Pointer;
 
-#[derive(Clone, Copy)]
-struct Pointer {
-    id: u64,
-    pos: Vec2,
-    started: bool,
-    ended: bool,
-}
-
-/// Kumpulkan semua sentuhan layar (Android) atau mouse (desktop).
-fn pointers() -> Vec<Pointer> {
-    let mut list = Vec::new();
-
-    let t = touches();
-    let has_touch = !t.is_empty();
-
-    for touch in t {
-        list.push(Pointer {
-            id: touch.id,
-            pos: touch.position,
-            started: touch.phase == TouchPhase::Started,
-            ended: touch.phase == TouchPhase::Ended || touch.phase == TouchPhase::Cancelled,
-        });
-    }
-
-    // Di Android mouse bisa ikut ter-simulasi dari sentuhan, jadi hanya dipakai di desktop.
-    if !has_touch {
-        let (mx, my) = mouse_position();
-        let pos = vec2(mx, my);
-
-        if is_mouse_button_pressed(MouseButton::Left) {
-            list.push(Pointer {
-                id: MOUSE_ID,
-                pos,
-                started: true,
-                ended: false,
-            });
-        } else if is_mouse_button_released(MouseButton::Left) {
-            list.push(Pointer {
-                id: MOUSE_ID,
-                pos,
-                started: false,
-                ended: true,
-            });
-        } else if is_mouse_button_down(MouseButton::Left) {
-            list.push(Pointer {
-                id: MOUSE_ID,
-                pos,
-                started: false,
-                ended: false,
-            });
+/// Kembalikan posisi sentuhan yang sedang dilacak, atau lepas pelacakan kalau sudah selesai.
+fn track(id: &mut Option<u64>, ptrs: &[Pointer]) -> Option<Vec2> {
+    if let Some(i) = *id {
+        match ptrs.iter().find(|p| p.id == i) {
+            Some(p) if !p.ended => return Some(p.pos),
+            _ => *id = None,
         }
     }
-
-    list
+    None
 }
 
-fn stick_radius() -> f32 {
-    screen_height() * 0.13
-}
-
-fn default_stick_center() -> Vec2 {
-    vec2(screen_height() * 0.27, screen_height() * 0.74)
-}
-
-fn attack_button() -> (Vec2, f32) {
-    (
-        vec2(screen_width() - screen_height() * 0.2, screen_height() * 0.74),
-        screen_height() * 0.11,
-    )
-}
-
-/// Joystick melayang di sisi kiri + tombol serang di sisi kanan.
+/// Joystick melayang di kiri + tombol aksi/taruh di kanan.
 pub struct Controls {
     stick_id: Option<u64>,
     stick_origin: Vec2,
     stick_pos: Vec2,
-    attack_id: Option<u64>,
+    action_id: Option<u64>,
+    place_id: Option<u64>,
     pub direction: Vec2,
-    pub attack_pressed: bool,
+    pub action_pressed: bool,
+    pub action_held: bool,
+    pub place_pressed: bool,
+    pub place_held: bool,
 }
 
 impl Controls {
@@ -89,44 +34,60 @@ impl Controls {
             stick_id: None,
             stick_origin: Vec2::ZERO,
             stick_pos: Vec2::ZERO,
-            attack_id: None,
+            action_id: None,
+            place_id: None,
             direction: Vec2::ZERO,
-            attack_pressed: false,
+            action_pressed: false,
+            action_held: false,
+            place_pressed: false,
+            place_held: false,
         }
     }
 
-    pub fn update(&mut self) {
-        self.attack_pressed = false;
+    /// Lepas semua sentuhan (dipanggil saat menu/overlay terbuka).
+    pub fn release(&mut self) {
+        self.stick_id = None;
+        self.action_id = None;
+        self.place_id = None;
+        self.direction = Vec2::ZERO;
+        self.action_pressed = false;
+        self.action_held = false;
+        self.place_pressed = false;
+        self.place_held = false;
+    }
 
-        let ptrs = pointers();
+    pub fn update(&mut self, ptrs: &[Pointer], layout: &Layout) {
+        self.action_pressed = false;
+        self.place_pressed = false;
+
+        if let Some(pos) = track(&mut self.stick_id, ptrs) {
+            self.stick_pos = pos;
+        }
+        track(&mut self.action_id, ptrs);
+        track(&mut self.place_id, ptrs);
+
         let sw = screen_width();
-        let (attack_center, attack_radius) = attack_button();
 
-        // Lanjutkan / lepas sentuhan yang sedang dilacak
-        if let Some(id) = self.stick_id {
-            match ptrs.iter().find(|p| p.id == id) {
-                Some(p) if !p.ended => self.stick_pos = p.pos,
-                _ => self.stick_id = None,
+        for p in ptrs {
+            if !p.started {
+                continue;
             }
-        }
-
-        if let Some(id) = self.attack_id {
-            match ptrs.iter().find(|p| p.id == id) {
-                Some(p) if !p.ended => {}
-                _ => self.attack_id = None,
-            }
-        }
-
-        // Sentuhan baru
-        for p in &ptrs {
-            if !p.started || Some(p.id) == self.stick_id || Some(p.id) == self.attack_id {
+            let tracked = Some(p.id) == self.stick_id
+                || Some(p.id) == self.action_id
+                || Some(p.id) == self.place_id;
+            if tracked || layout.blocked(p.pos) {
                 continue;
             }
 
-            if p.pos.distance(attack_center) <= attack_radius * 1.3 {
-                if self.attack_id.is_none() {
-                    self.attack_id = Some(p.id);
-                    self.attack_pressed = true;
+            if p.pos.distance(layout.action_c) <= layout.action_r * 1.25 {
+                if self.action_id.is_none() {
+                    self.action_id = Some(p.id);
+                    self.action_pressed = true;
+                }
+            } else if p.pos.distance(layout.place_c) <= layout.place_r * 1.3 {
+                if self.place_id.is_none() {
+                    self.place_id = Some(p.id);
+                    self.place_pressed = true;
                 }
             } else if p.pos.x < sw * 0.55 && self.stick_id.is_none() {
                 self.stick_id = Some(p.id);
@@ -138,7 +99,7 @@ impl Controls {
         // Arah dari joystick
         let mut dir = Vec2::ZERO;
         if self.stick_id.is_some() {
-            let r = stick_radius();
+            let r = layout.stick_radius;
             let d = (self.stick_pos - self.stick_origin) / r;
 
             if d.length() > 1.0 {
@@ -166,22 +127,28 @@ impl Controls {
         if dir.length() > 1.0 {
             dir = dir.normalize();
         }
+        self.direction = dir;
 
+        let key_action = is_key_down(KeyCode::Space) || is_key_down(KeyCode::J);
         if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::J) {
-            self.attack_pressed = true;
+            self.action_pressed = true;
+        }
+        if is_key_pressed(KeyCode::F) {
+            self.place_pressed = true;
         }
 
-        self.direction = dir;
+        self.action_held = self.action_id.is_some() || key_action;
+        self.place_held = self.place_id.is_some();
     }
 
-    pub fn draw(&self) {
-        let r = stick_radius();
+    pub fn draw_stick(&self, layout: &Layout) {
+        let r = layout.stick_radius;
         let active = self.stick_id.is_some();
 
         let base = if active {
             self.stick_origin
         } else {
-            default_stick_center()
+            layout.stick_center
         };
         let alpha = if active { 1.0 } else { 0.45 };
 
@@ -205,37 +172,6 @@ impl Controls {
             knob.y,
             r * 0.42,
             Color::new(0.80, 0.82, 0.92, 0.75 * alpha),
-        );
-
-        // Tombol serang
-        let (c, ar) = attack_button();
-        let pressed = self.attack_id.is_some();
-        let fill = if pressed {
-            Color::new(0.95, 0.45, 0.35, 0.75)
-        } else {
-            Color::new(0.10, 0.12, 0.18, 0.45)
-        };
-
-        draw_circle(c.x, c.y, ar, fill);
-        draw_circle_lines(c.x, c.y, ar, 3.0, Color::new(0.95, 0.90, 0.85, 0.85));
-
-        // Ikon pedang
-        let k = ar * 0.42;
-        draw_line(
-            c.x - k,
-            c.y + k,
-            c.x + k,
-            c.y - k,
-            ar * 0.14,
-            Color::new(0.92, 0.95, 1.0, 0.95),
-        );
-        draw_line(
-            c.x - k * 0.75,
-            c.y - k * 0.05,
-            c.x + k * 0.05,
-            c.y + k * 0.75,
-            ar * 0.10,
-            Color::new(0.95, 0.75, 0.3, 0.95),
         );
     }
 }
