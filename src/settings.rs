@@ -5,6 +5,8 @@ pub struct Settings {
     pub ctrl_size: i32,
     /// -1 = jauh, 0 = normal, 1 = dekat
     pub zoom: i32,
+    /// 0 = hening ... 3 = keras
+    pub sound: i32,
 }
 
 impl Settings {
@@ -13,6 +15,7 @@ impl Settings {
             show_fps: false,
             ctrl_size: 1,
             zoom: 0,
+            sound: 2,
         }
     }
 
@@ -37,6 +40,24 @@ impl Settings {
             -1 => "Jauh",
             1 => "Dekat",
             _ => "Normal",
+        }
+    }
+
+    pub fn volume(&self) -> f32 {
+        match self.sound {
+            0 => 0.0,
+            1 => 0.35,
+            3 => 1.0,
+            _ => 0.7,
+        }
+    }
+
+    pub fn sound_label(&self) -> &'static str {
+        match self.sound {
+            0 => "Mati",
+            1 => "Pelan",
+            3 => "Keras",
+            _ => "Sedang",
         }
     }
 }

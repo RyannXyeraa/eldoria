@@ -20,6 +20,11 @@ pub const T_WOODFLOOR: usize = 9;
 pub const T_DOOR: usize = 10;
 pub const T_CHEST: usize = 11;
 pub const T_ROCK: usize = 12;
+pub const T_WATER2: usize = 13;
+pub const T_WATER3: usize = 14;
+pub const T_DOOR_OPEN: usize = 15;
+pub const T_WORKBENCH: usize = 16;
+pub const T_FURNACE: usize = 17;
 
 pub struct Art {
     /// Satu tekstur per jenis tile (16x16), diindeks dengan konstanta T_*.
@@ -40,6 +45,10 @@ pub struct Art {
     pub items: Vec<Texture2D>,
     /// Atap bangunan.
     pub roof: Texture2D,
+    /// Hewan: baris 0 = kelinci, baris 1 = rusa; 2 frame 16x16 (menghadap kiri).
+    pub animals: Texture2D,
+    /// Ikon lapar: penuh (x=0) dan kosong (x=12), 12x12.
+    pub hunger: Texture2D,
 }
 
 impl Art {
@@ -58,6 +67,11 @@ impl Art {
             to_tex(&door_tile()),
             to_tex(&chest_tile()),
             to_tex(&rock_tile()),
+            to_tex(&water_tile(2)),
+            to_tex(&water_tile(3)),
+            to_tex(&door_open_tile()),
+            to_tex(&workbench_tile()),
+            to_tex(&furnace_tile()),
         ];
 
         Self {
@@ -70,9 +84,15 @@ impl Art {
             npcs: vec![
                 to_tex(&hero_sheet(&elder_palette())),
                 to_tex(&hero_sheet(&merchant_palette())),
+                to_tex(&hero_sheet(&fisher_palette())),
+                to_tex(&hero_sheet(&smith_palette())),
+                to_tex(&hero_sheet(&hunter_palette())),
+                to_tex(&hero_sheet(&child_palette())),
             ],
             items: item_icons().iter().map(to_tex).collect(),
             roof: to_tex(&roof_tile()),
+            animals: to_tex(&animal_sheet()),
+            hunger: to_tex(&hunger_sheet()),
         }
     }
 }
@@ -209,21 +229,44 @@ fn path_tile() -> Image {
 
 fn water_tile(frame: i32) -> Image {
     let mut img = new_img(16, 16);
-    rect(&mut img, 0, 0, 16, 16, rgb(62, 128, 204));
 
+    // Gradasi halus dari terang (kiri atas) ke gelap (kanan bawah)
     for y in 0..16 {
         for x in 0..16 {
-            if hash(x, y, 50) % 100 < 8 {
-                put(&mut img, x, y, rgb(52, 110, 186));
+            let g = (x + y) as f32 / 30.0;
+            let c = rgb(
+                (74.0 - 20.0 * g) as u8,
+                (150.0 - 34.0 * g) as u8,
+                (222.0 - 26.0 * g) as u8,
+            );
+            put(&mut img, x, y, c);
+        }
+    }
+
+    // Bintik gelap tetap
+    for y in 0..16 {
+        for x in 0..16 {
+            if hash(x, y, 50) % 100 < 7 {
+                put(&mut img, x, y, rgb(48, 108, 184));
             }
         }
     }
 
-    let waves = [(2, 3), (10, 8), (5, 12)];
-    for (wx, wy) in waves {
-        for i in 0..3 {
-            put(&mut img, (wx + frame * 3 + i) % 16, wy, rgb(134, 192, 246));
+    // Riak gelombang yang bergeser tiap frame (menyambung antar-tile)
+    let phase = frame * 4;
+    let rows = [(2, 0), (6, 5), (10, 9), (13, 2)];
+    for (wy, off) in rows {
+        for i in 0..6 {
+            let x = (off + phase + i) % 16;
+            let c = if i == 0 || i == 5 {
+                rgb(120, 184, 240)
+            } else {
+                rgb(176, 220, 252)
+            };
+            put(&mut img, x, wy, c);
         }
+        let x = (off + phase + 2) % 16;
+        put(&mut img, x, wy + 1, rgb(60, 124, 202));
     }
 
     img
@@ -355,6 +398,46 @@ fn merchant_palette() -> Palette {
         tunic: rgb(214, 144, 62),
         tunic_d: rgb(160, 100, 40),
         pants: rgb(92, 72, 52),
+    }
+}
+
+fn fisher_palette() -> Palette {
+    Palette {
+        hair: rgb(214, 170, 60),
+        hair_hi: rgb(244, 208, 96),
+        tunic: rgb(52, 150, 156),
+        tunic_d: rgb(32, 104, 118),
+        pants: rgb(70, 82, 100),
+    }
+}
+
+fn smith_palette() -> Palette {
+    Palette {
+        hair: rgb(150, 54, 40),
+        hair_hi: rgb(196, 84, 56),
+        tunic: rgb(88, 88, 100),
+        tunic_d: rgb(56, 56, 68),
+        pants: rgb(46, 40, 40),
+    }
+}
+
+fn hunter_palette() -> Palette {
+    Palette {
+        hair: rgb(70, 50, 30),
+        hair_hi: rgb(104, 76, 46),
+        tunic: rgb(70, 124, 66),
+        tunic_d: rgb(44, 88, 48),
+        pants: rgb(96, 76, 52),
+    }
+}
+
+fn child_palette() -> Palette {
+    Palette {
+        hair: rgb(240, 196, 80),
+        hair_hi: rgb(255, 228, 130),
+        tunic: rgb(232, 110, 150),
+        tunic_d: rgb(176, 72, 112),
+        pants: rgb(92, 84, 140),
     }
 }
 
@@ -684,6 +767,157 @@ fn roof_tile() -> Image {
     img
 }
 
+fn door_open_tile() -> Image {
+    let mut img = path_tile();
+    // Bingkai gelap + daun pintu terbuka menempel di sisi kiri
+    rect(&mut img, 1, 0, 14, 16, rgb(92, 62, 40));
+    rect(&mut img, 3, 1, 10, 14, rgb(120, 100, 78));
+    rect(&mut img, 3, 1, 10, 14, rgb(168, 138, 98));
+    rect(&mut img, 1, 0, 3, 16, rgb(140, 94, 54));
+    rect(&mut img, 1, 0, 1, 16, rgb(176, 128, 80));
+    rect(&mut img, 3, 0, 1, 16, rgb(100, 66, 38));
+    rect(&mut img, 2, 7, 1, 2, rgb(244, 204, 72));
+    img
+}
+
+fn workbench_tile() -> Image {
+    let mut img = woodfloor_tile();
+    let dark = rgb(64, 40, 24);
+
+    // Kaki
+    rect(&mut img, 2, 10, 2, 5, dark);
+    rect(&mut img, 12, 10, 2, 5, dark);
+    // Meja
+    rect(&mut img, 1, 5, 14, 6, dark);
+    rect(&mut img, 1, 5, 14, 5, rgb(170, 122, 74));
+    rect(&mut img, 1, 5, 14, 1, rgb(206, 158, 106));
+    rect(&mut img, 1, 9, 14, 1, rgb(126, 86, 50));
+    // Perkakas di atas meja: palu dan gergaji
+    rect(&mut img, 3, 3, 1, 3, rgb(120, 80, 46));
+    rect(&mut img, 2, 2, 3, 1, rgb(150, 150, 164));
+    rect(&mut img, 8, 4, 5, 1, rgb(190, 190, 204));
+    rect(&mut img, 8, 5, 5, 1, rgb(130, 130, 146));
+    rect(&mut img, 13, 3, 1, 2, rgb(150, 104, 62));
+    img
+}
+
+fn furnace_tile() -> Image {
+    let mut img = woodfloor_tile();
+    let dark = rgb(48, 48, 60);
+
+    rect(&mut img, 1, 1, 14, 14, dark);
+    rect(&mut img, 2, 2, 12, 12, rgb(128, 128, 146));
+    rect(&mut img, 2, 2, 12, 1, rgb(168, 168, 184));
+    // Batu bata
+    rect(&mut img, 2, 6, 12, 1, rgb(92, 92, 110));
+    rect(&mut img, 8, 2, 1, 4, rgb(92, 92, 110));
+    rect(&mut img, 5, 7, 1, 2, rgb(92, 92, 110));
+    // Lubang api
+    rect(&mut img, 4, 8, 8, 5, rgb(30, 22, 22));
+    rect(&mut img, 5, 9, 6, 3, rgb(120, 40, 20));
+    rect(&mut img, 6, 10, 4, 2, rgb(220, 100, 30));
+    // Cerobong
+    rect(&mut img, 6, 0, 4, 2, dark);
+    img
+}
+
+fn hunger_sheet() -> Image {
+    let mut img = new_img(24, 12);
+
+    for (i, full) in [true, false].iter().enumerate() {
+        let ox = i as i32 * 12;
+        let (meat, hi, bone) = if *full {
+            (rgb(204, 112, 54), rgb(236, 156, 90), rgb(244, 240, 226))
+        } else {
+            (rgb(70, 60, 62), rgb(92, 82, 84), rgb(110, 106, 104))
+        };
+
+        ellipse_at(&mut img, ox, 0, 5.0, 5.2, 4.2, 3.8, meat);
+        ellipse_at(&mut img, ox, 0, 4.4, 4.2, 1.8, 1.4, hi);
+        // Tulang
+        for k in 0..4 {
+            put(&mut img, ox + 7 + k, 7 + k, bone);
+            put(&mut img, ox + 8 + k, 7 + k, bone);
+        }
+        rect(&mut img, ox + 10, 10, 2, 2, bone);
+        outline(&mut img, ox, 0, 12, 12, rgb(40, 22, 16));
+    }
+
+    img
+}
+
+/// Elips pada sub-gambar yang dimulai di (ox, oy).
+fn ellipse_at(img: &mut Image, ox: i32, oy: i32, cx: f32, cy: f32, rx: f32, ry: f32, c: Color) {
+    for y in 0..16 {
+        for x in 0..16 {
+            let dx = (x as f32 + 0.5 - cx) / rx;
+            let dy = (y as f32 + 0.5 - cy) / ry;
+            if dx * dx + dy * dy <= 1.0 {
+                put(img, ox + x, oy + y, c);
+            }
+        }
+    }
+}
+
+fn animal_sheet() -> Image {
+    let mut img = new_img(32, 32);
+
+    for f in 0..2 {
+        let ox = f * 16;
+
+        // --- Kelinci (baris 0), menghadap kiri
+        let fur = rgb(176, 140, 104);
+        let fur_l = rgb(214, 182, 146);
+        let hop = if f == 1 { -1.0 } else { 0.0 };
+        ellipse_at(&mut img, ox, 0, 9.0, 11.0 + hop, 4.6, 3.4, fur);
+        ellipse_at(&mut img, ox, 0, 8.5, 12.0 + hop, 3.0, 1.8, fur_l);
+        ellipse_at(&mut img, ox, 0, 4.6, 9.0 + hop, 2.8, 2.5, fur);
+        // Telinga
+        rect(&mut img, ox + 3, 3 + hop as i32, 1, 4, fur);
+        rect(&mut img, ox + 5, 3 + hop as i32, 1, 4, fur);
+        put(&mut img, ox + 3, 4 + hop as i32, rgb(236, 170, 170));
+        put(&mut img, ox + 5, 4 + hop as i32, rgb(236, 170, 170));
+        // Mata, ekor, kaki
+        put(&mut img, ox + 3, 8 + hop as i32, rgb(30, 24, 30));
+        rect(&mut img, ox + 12, 10 + hop as i32, 2, 2, rgb(250, 250, 250));
+        rect(&mut img, ox + 6, 13, 2, 1, fur);
+        rect(&mut img, ox + 10 + f, 13, 2, 1, fur);
+        outline(&mut img, ox, 0, 16, 16, rgb(70, 46, 34));
+
+        // --- Rusa (baris 1), menghadap kiri
+        let oy = 16;
+        let hide = rgb(172, 112, 62);
+        let hide_l = rgb(210, 160, 104);
+        ellipse_at(&mut img, ox, oy, 9.0, 8.0, 5.4, 3.0, hide);
+        ellipse_at(&mut img, ox, oy, 9.0, 9.2, 4.0, 1.4, hide_l);
+        // Leher + kepala
+        rect(&mut img, ox + 3, oy + 3, 2, 4, hide);
+        ellipse_at(&mut img, ox, oy, 3.0, 3.4, 2.4, 1.9, hide);
+        put(&mut img, ox + 2, oy + 3, rgb(30, 24, 30));
+        put(&mut img, ox + 1, oy + 4, rgb(60, 40, 40));
+        // Tanduk
+        let horn = rgb(226, 214, 180);
+        rect(&mut img, ox + 3, oy + 0, 1, 2, horn);
+        rect(&mut img, ox + 5, oy + 0, 1, 2, horn);
+        put(&mut img, ox + 2, oy + 0, horn);
+        put(&mut img, ox + 6, oy + 0, horn);
+        // Bintik
+        put(&mut img, ox + 8, oy + 7, hide_l);
+        put(&mut img, ox + 11, oy + 8, hide_l);
+        put(&mut img, ox + 10, oy + 6, hide_l);
+        // Kaki (bergantian tiap frame)
+        let a = if f == 0 { 0 } else { 1 };
+        rect(&mut img, ox + 5, oy + 10, 1, 4 - a, hide);
+        rect(&mut img, ox + 7 + a, oy + 10, 1, 4, hide);
+        rect(&mut img, ox + 11, oy + 10, 1, 4 - a, hide);
+        rect(&mut img, ox + 13 - a, oy + 10, 1, 4, hide);
+        rect(&mut img, ox + 13, oy + 6, 2, 2, rgb(246, 240, 230));
+        outline(&mut img, ox, oy, 16, 16, rgb(70, 40, 26));
+    }
+
+    img
+}
+
 // ---------------------------------------------------------------------------
 // Ikon item
 // ---------------------------------------------------------------------------
@@ -696,6 +930,19 @@ fn item_icons() -> Vec<Image> {
         icon_woodfloor(),
         icon_coin(),
         icon_potion(),
+        icon_apple(),
+        icon_fish(false),
+        icon_fish(true),
+        icon_meat(false),
+        icon_meat(true),
+        icon_rod(),
+        icon_sword(false),
+        icon_sword(true),
+        icon_pickaxe(false),
+        icon_pickaxe(true),
+        icon_workbench(),
+        icon_furnace(),
+        icon_chest(),
     ]
 }
 
@@ -766,5 +1013,184 @@ fn icon_potion() -> Image {
     put(&mut img, 5, 9, rgb(255, 180, 190));
     put(&mut img, 5, 10, rgb(255, 180, 190));
     outline(&mut img, 0, 0, 16, 16, rgb(52, 18, 28));
+    img
+}
+
+// ---------------------------------------------------------------------------
+// Ikon item tambahan (alat digambar miring: gagang kiri-bawah, ujung kanan-atas)
+// ---------------------------------------------------------------------------
+
+fn line(img: &mut Image, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) {
+    let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+    for i in 0..=n {
+        let x = x0 + (x1 - x0) * i / n;
+        let y = y0 + (y1 - y0) * i / n;
+        put(img, x, y, c);
+    }
+}
+
+fn icon_apple() -> Image {
+    let mut img = new_img(16, 16);
+    ellipse(&mut img, 8.0, 9.5, 5.4, 5.0, rgb(184, 30, 42));
+    ellipse(&mut img, 7.6, 9.0, 4.8, 4.5, rgb(224, 52, 58));
+    ellipse(&mut img, 6.0, 7.0, 1.6, 1.3, rgb(255, 150, 140));
+    rect(&mut img, 8, 3, 1, 3, rgb(96, 62, 36));
+    rect(&mut img, 9, 3, 3, 2, rgb(70, 160, 70));
+    outline(&mut img, 0, 0, 16, 16, rgb(56, 18, 22));
+    img
+}
+
+fn icon_fish(cooked: bool) -> Image {
+    let mut img = new_img(16, 16);
+    let (body, belly, tail, eye) = if cooked {
+        (rgb(190, 118, 52), rgb(226, 168, 92), rgb(160, 92, 40), rgb(50, 30, 20))
+    } else {
+        (rgb(110, 154, 190), rgb(190, 212, 226), rgb(86, 120, 160), rgb(20, 24, 40))
+    };
+
+    ellipse(&mut img, 7.0, 8.5, 5.5, 3.4, body);
+    ellipse(&mut img, 7.0, 9.8, 4.4, 1.6, belly);
+    // Ekor
+    for k in 0..4 {
+        rect(&mut img, 12 + k, 8 - k - 1, 1, 2 * k + 3, tail);
+    }
+    put(&mut img, 4, 7, eye);
+    if cooked {
+        rect(&mut img, 6, 6, 1, 5, rgb(120, 70, 30));
+        rect(&mut img, 9, 6, 1, 5, rgb(120, 70, 30));
+    } else {
+        put(&mut img, 8, 6, rgb(150, 190, 220));
+        put(&mut img, 9, 7, rgb(150, 190, 220));
+    }
+    outline(&mut img, 0, 0, 16, 16, rgb(28, 36, 52));
+    img
+}
+
+fn icon_meat(cooked: bool) -> Image {
+    let mut img = new_img(16, 16);
+    let (m, hi) = if cooked {
+        (rgb(150, 82, 40), rgb(196, 124, 64))
+    } else {
+        (rgb(214, 96, 104), rgb(244, 150, 150))
+    };
+
+    ellipse(&mut img, 6.5, 6.5, 5.0, 4.4, m);
+    ellipse(&mut img, 5.5, 5.5, 2.2, 1.6, hi);
+    let bone = rgb(244, 238, 224);
+    line(&mut img, 9, 9, 13, 13, bone);
+    line(&mut img, 10, 9, 14, 13, bone);
+    rect(&mut img, 13, 12, 3, 3, bone);
+    outline(&mut img, 0, 0, 16, 16, rgb(52, 24, 20));
+    img
+}
+
+fn icon_rod() -> Image {
+    let mut img = new_img(16, 16);
+    let wood = rgb(140, 96, 56);
+    line(&mut img, 2, 14, 12, 3, wood);
+    line(&mut img, 3, 14, 13, 3, rgb(176, 128, 80));
+    // Senar + pelampung
+    line(&mut img, 13, 3, 14, 10, rgb(220, 224, 232));
+    rect(&mut img, 13, 10, 3, 3, rgb(240, 240, 240));
+    rect(&mut img, 13, 10, 3, 1, rgb(224, 50, 50));
+    outline(&mut img, 0, 0, 16, 16, rgb(40, 28, 20));
+    img
+}
+
+fn icon_sword(stone: bool) -> Image {
+    let mut img = new_img(16, 16);
+    let (blade, hi) = if stone {
+        (rgb(150, 150, 166), rgb(206, 206, 220))
+    } else {
+        (rgb(176, 124, 72), rgb(214, 170, 112))
+    };
+
+    // Bilah (tebal 2px)
+    line(&mut img, 6, 9, 14, 1, blade);
+    line(&mut img, 7, 9, 14, 2, blade);
+    line(&mut img, 6, 8, 13, 1, hi);
+    // Penahan + gagang + ujung gagang
+    line(&mut img, 4, 8, 8, 12, rgb(104, 70, 40));
+    line(&mut img, 5, 8, 8, 11, rgb(130, 90, 52));
+    line(&mut img, 4, 12, 2, 14, rgb(96, 62, 36));
+    line(&mut img, 5, 12, 3, 14, rgb(126, 84, 48));
+    put(&mut img, 1, 14, rgb(240, 196, 64));
+    outline(&mut img, 0, 0, 16, 16, rgb(36, 26, 24));
+    img
+}
+
+fn icon_pickaxe(stone: bool) -> Image {
+    let mut img = new_img(16, 16);
+    let head = if stone {
+        rgb(150, 150, 166)
+    } else {
+        rgb(176, 124, 72)
+    };
+    let head_hi = if stone {
+        rgb(208, 208, 222)
+    } else {
+        rgb(214, 170, 112)
+    };
+
+    // Gagang
+    line(&mut img, 2, 14, 11, 5, rgb(120, 82, 46));
+    line(&mut img, 3, 14, 12, 5, rgb(160, 114, 66));
+    // Kepala beliung (busur)
+    let pts = [
+        (4, 5),
+        (5, 3),
+        (7, 2),
+        (9, 2),
+        (11, 3),
+        (13, 5),
+        (14, 7),
+    ];
+    for w in pts.windows(2) {
+        line(&mut img, w[0].0, w[0].1, w[1].0, w[1].1, head);
+        line(&mut img, w[0].0, w[0].1 + 1, w[1].0, w[1].1 + 1, head);
+    }
+    line(&mut img, 5, 3, 11, 3, head_hi);
+    outline(&mut img, 0, 0, 16, 16, rgb(36, 28, 28));
+    img
+}
+
+fn icon_workbench() -> Image {
+    let mut img = new_img(16, 16);
+    let dark = rgb(70, 44, 26);
+    rect(&mut img, 2, 10, 2, 4, dark);
+    rect(&mut img, 12, 10, 2, 4, dark);
+    rect(&mut img, 1, 5, 14, 6, rgb(170, 122, 74));
+    rect(&mut img, 1, 5, 14, 1, rgb(210, 162, 108));
+    rect(&mut img, 1, 10, 14, 1, rgb(120, 82, 48));
+    rect(&mut img, 3, 2, 1, 3, rgb(120, 80, 46));
+    rect(&mut img, 2, 1, 3, 1, rgb(160, 160, 176));
+    rect(&mut img, 8, 3, 5, 2, rgb(196, 196, 210));
+    outline(&mut img, 0, 0, 16, 16, rgb(40, 26, 18));
+    img
+}
+
+fn icon_furnace() -> Image {
+    let mut img = new_img(16, 16);
+    rect(&mut img, 1, 2, 14, 13, rgb(128, 128, 146));
+    rect(&mut img, 1, 2, 14, 1, rgb(172, 172, 188));
+    rect(&mut img, 1, 6, 14, 1, rgb(92, 92, 110));
+    rect(&mut img, 8, 2, 1, 4, rgb(92, 92, 110));
+    rect(&mut img, 4, 8, 8, 6, rgb(28, 22, 24));
+    rect(&mut img, 5, 10, 6, 3, rgb(150, 50, 24));
+    rect(&mut img, 6, 11, 4, 2, rgb(244, 160, 40));
+    outline(&mut img, 0, 0, 16, 16, rgb(36, 36, 48));
+    img
+}
+
+fn icon_chest() -> Image {
+    let mut img = new_img(16, 16);
+    let dark = rgb(70, 44, 26);
+    rect(&mut img, 1, 4, 14, 11, dark);
+    rect(&mut img, 2, 5, 12, 9, rgb(150, 100, 56));
+    rect(&mut img, 2, 5, 12, 3, rgb(184, 130, 76));
+    rect(&mut img, 2, 8, 12, 1, dark);
+    rect(&mut img, 2, 13, 12, 1, rgb(110, 72, 40));
+    rect(&mut img, 7, 7, 2, 3, rgb(244, 208, 84));
+    outline(&mut img, 0, 0, 16, 16, rgb(36, 22, 14));
     img
 }

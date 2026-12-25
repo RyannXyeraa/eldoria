@@ -2,12 +2,13 @@
 
 use macroquad::prelude::*;
 
-use super::{Game, Interact, Mode, Overlay};
+use super::{Game, Mode, Overlay, MAX_HUNGER};
 use crate::art::Art;
 use crate::entities::npc::Trade;
-use crate::items::{add_to_slots, Item, Stack, RECIPES};
+use crate::audio::{self, Sfx};
+use crate::items::{add_to_slots, Item, Stack, Station, RECIPES};
 use crate::settings::Settings;
-use crate::ui::hud::{draw_hearts, draw_icon, draw_slot, Layout};
+use crate::ui::hud::{draw_hearts, draw_hunger, draw_icon, draw_slot, Layout};
 use crate::ui::input::Input;
 use crate::ui::menu::settings_panel;
 use crate::ui::widgets::*;
@@ -60,6 +61,7 @@ impl Game {
             Overlay::Chest(x, y) => self.ov_chest(art, input, x, y),
             Overlay::Dialog { npc, page } => self.ov_dialog(input, npc, page),
             Overlay::Trade(i) => self.ov_trade(art, input, i),
+            Overlay::Station(st) => self.ov_station(art, input, st),
             Overlay::GameOver => {
                 if self.ov_gameover(input) {
                     exit = true;
@@ -72,15 +74,18 @@ impl Game {
 
     fn hud_taps(&mut self, input: &Input, layout: &Layout) {
         if input.tapped(layout.pause) {
+            audio::play(Sfx::Click);
             self.overlay = Overlay::Pause;
             return;
         }
         if input.tapped(layout.bag) {
+            audio::play(Sfx::Click);
             self.overlay = Overlay::Inventory;
             return;
         }
         for i in 0..6 {
             if input.tapped(layout.hotbar[i]) {
+                audio::play(Sfx::Click);
                 self.selected = i;
             }
         }
@@ -96,6 +101,8 @@ impl Game {
         let mut y = m;
         if self.mode != Mode::Creative {
             draw_hearts(art, self.player.hp, self.player.max_hp, px, m, y);
+            y += 11.0 * px;
+            draw_hunger(art, self.hunger, MAX_HUNGER, px, m, y);
             y += 12.0 * px;
         }
         let label = format!("{}   Slime: {}", self.mode.name(), self.kills);
@@ -187,9 +194,8 @@ impl Game {
         );
 
         // Petunjuk interaksi di atas tombol aksi
-        let prompt = match self.find_interaction() {
-            Some(Interact::Npc(_)) => Some("Bicara"),
-            Some(Interact::Chest(_, _)) => Some("Buka"),
+        let prompt: Option<&str> = match self.find_interaction() {
+            Some(i) => Some(self.interact_prompt(i)),
             None => {
                 let (tx, ty) = self.target_tile();
                 if self.map.break_info(tx, ty).is_some() {
@@ -240,14 +246,14 @@ impl Game {
             };
 
             text_center_x(
-                "Geser kiri: gerak  |  Tombol pedang: serang, tahan untuk menghancurkan block",
+                "Geser kiri: gerak  |  Tombol aksi: ketuk = serang / interaksi, tahan = hancurkan",
                 sw / 2.0,
                 sh * 0.3,
                 sh * 0.04,
                 Color::new(1.0, 1.0, 1.0, a),
             );
             text_center_x(
-                "Tombol kecil: taruh block / pakai ramuan  (PC: WASD, Spasi, F)",
+                "Tombol kecil: taruh block / makan / minum  (PC: WASD, Spasi, F)",
                 sw / 2.0,
                 sh * 0.3 + sh * 0.05,
                 sh * 0.034,
@@ -401,22 +407,8 @@ impl Game {
         let cx = gx + gw + sh * 0.05;
         let cw = px + pw - cx - sh * 0.035;
         if cw > sh * 0.25 {
-            text_shadow("Kerajinan", cx, py + sh * 0.17, sh * 0.045, gold());
-
-            let mut y = py + sh * 0.21;
-            let bh = sh * 0.105;
-            let mut craft: Option<usize> = None;
-            for (i, rec) in RECIPES.iter().enumerate() {
-                let label = format!("{}  ({} {})", rec.name, rec.cost.1, rec.cost.0.name());
-                let can = self.infinite() || self.inv.count(rec.cost.0) >= rec.cost.1;
-                if button(input, Rect::new(cx, y, cw, bh), &label, can) {
-                    craft = Some(i);
-                }
-                y += bh * 1.2;
-            }
-            if let Some(i) = craft {
-                self.craft(i);
-            }
+            text_shadow("Kerajinan tangan", cx, py + sh * 0.17, sh * 0.045, gold());
+            self.recipe_panel(input, Station::Hand, cx, py + sh * 0.21, cw, sh * 0.095);
         }
     }
 
@@ -435,18 +427,90 @@ impl Game {
         }
     }
 
-    fn craft(&mut self, i: usize) {
+    fn can_craft(&self, i: usize) -> bool {
+        let rec = &RECIPES[i];
+        self.infinite() || rec.cost.iter().all(|(it, n)| self.inv.count(*it) >= *n)
+    }
+
+    pub(super) fn craft(&mut self, i: usize) {
         let rec = &RECIPES[i];
 
         if !self.inv.has_space(rec.result.0, rec.result.1) {
             self.toast("Inventori penuh!");
             return;
         }
-        if !self.infinite() && !self.inv.remove(rec.cost.0, rec.cost.1) {
+        if !self.can_craft(i) {
             return;
         }
+        if !self.infinite() {
+            for (it, n) in rec.cost.iter() {
+                self.inv.remove(*it, *n);
+            }
+        }
         self.inv.add(rec.result.0, rec.result.1);
+        audio::play(Sfx::Craft);
         self.toast(&format!("Dibuat: {}", rec.result.0.name()));
+    }
+
+    /// Daftar resep sebuah stasiun. Mengembalikan y setelah daftar.
+    fn recipe_panel(&mut self, input: &Input, st: Station, x: f32, y: f32, w: f32, bh: f32) -> f32 {
+        let mut y = y;
+        let mut craft: Option<usize> = None;
+
+        for (i, rec) in RECIPES.iter().enumerate() {
+            if rec.station != st {
+                continue;
+            }
+
+            let can = self.can_craft(i);
+            let label = format!("{}  ({})", rec.name, rec.cost_label());
+            if button(input, Rect::new(x, y, w, bh), &label, can) {
+                craft = Some(i);
+            }
+            y += bh * 1.12;
+        }
+
+        if let Some(i) = craft {
+            self.craft(i);
+        }
+        y
+    }
+
+    fn ov_station(&mut self, art: &Art, input: &Input, st: Station) {
+        let sw = screen_width();
+        let sh = screen_height();
+
+        dim();
+        let pw = (sw * 0.96).min(sh * 1.5);
+        let ph = sh * 0.94;
+        let px = (sw - pw) / 2.0;
+        let py = (sh - ph) / 2.0;
+        panel(Rect::new(px, py, pw, ph));
+
+        text_shadow(st.title(), px + sh * 0.035, py + sh * 0.085, sh * 0.055, gold());
+
+        let close = Rect::new(px + pw - sh * 0.1, py + sh * 0.02, sh * 0.08, sh * 0.08);
+        if button(input, close, "X", true) {
+            self.overlay = Overlay::None;
+            return;
+        }
+
+        let hint = match st {
+            Station::Furnace => "Butuh kayu sebagai bahan bakar.",
+            _ => "Kumpulkan bahan lalu ketuk untuk membuat.",
+        };
+        text_shadow(hint, px + sh * 0.035, py + sh * 0.14, sh * 0.032, Color::new(0.8, 0.85, 0.95, 0.9));
+
+        // Hotbar kecil sebagai pengingat isi tas
+        let _ = art;
+        self.recipe_panel(
+            input,
+            st,
+            px + sh * 0.035,
+            py + sh * 0.17,
+            pw - sh * 0.07,
+            sh * 0.1,
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -568,22 +632,52 @@ impl Game {
         let lines = self.npcs[npc_i].lines();
         let has_trade = !self.npcs[npc_i].trades().is_empty();
         let page = page.min(lines.len() - 1);
+        let text = lines[page];
+        let total = text.chars().count();
 
         let bx = Rect::new(sw * 0.05, sh * 0.56, sw * 0.9, sh * 0.4);
         panel(bx);
 
         text_shadow(name, bx.x + sh * 0.035, bx.y + sh * 0.075, sh * 0.05, gold());
 
+        // Efek mengetik: huruf muncul satu per satu disertai bunyi tik
+        let typing = (self.dialog_chars as usize) < total;
+        if typing {
+            self.dialog_chars += self.dt * 38.0;
+            let shown = (self.dialog_chars as usize).min(total);
+            while self.dialog_ticks < shown {
+                if self.dialog_ticks % 2 == 0 {
+                    audio::play(Sfx::Type);
+                }
+                self.dialog_ticks += 1;
+            }
+        }
+        let mut left = (self.dialog_chars as usize).min(total);
+
         let size = sh * 0.045;
-        let wrapped = wrap_lines(lines[page], bx.w - sh * 0.07, size);
+        let wrapped = wrap_lines(text, bx.w - sh * 0.07, size);
         for (k, l) in wrapped.iter().enumerate() {
+            if left == 0 {
+                break;
+            }
+            let n = l.chars().count();
+            let part: String = l.chars().take(left.min(n)).collect();
+            left = left.saturating_sub(n + 1);
             text_shadow(
-                l,
+                &part,
                 bx.x + sh * 0.035,
                 bx.y + sh * 0.15 + k as f32 * size * 1.3,
                 size,
                 WHITE,
             );
+        }
+
+        // Ketuk saat mengetik = langsung tampilkan semua
+        if typing {
+            if input.tapped(bx) {
+                self.dialog_chars = total as f32;
+            }
+            return;
         }
 
         let last = page + 1 >= lines.len();
@@ -599,10 +693,13 @@ impl Game {
                 Color::new(0.85, 0.9, 1.0, 0.9),
             );
             if input.tapped(bx) {
+                audio::play(Sfx::Click);
                 self.overlay = Overlay::Dialog {
                     npc: npc_i,
                     page: page + 1,
                 };
+                self.dialog_chars = 0.0;
+                self.dialog_ticks = 0;
             }
         } else {
             let bw = sh * 0.38;
@@ -634,6 +731,7 @@ impl Game {
             self.inv.remove(t.give.0, t.give.1);
         }
         self.inv.add(t.get.0, t.get.1);
+        audio::play(Sfx::Coin);
         self.toast(&format!("Dapat {} x{}", t.get.0.name(), t.get.1));
     }
 

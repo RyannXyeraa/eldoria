@@ -141,3 +141,32 @@ pub fn draw_hearts(art: &Art, hp: i32, max_hp: i32, px: f32, x: f32, y: f32) {
         );
     }
 }
+
+/// Bar lapar: 10 paha ayam, tiap ikon = 2 poin.
+pub fn draw_hunger(art: &Art, hunger: f32, max: f32, px: f32, x: f32, y: f32) {
+    let n = (max / 2.0) as i32;
+    for i in 0..n {
+        let v = hunger - i as f32 * 2.0;
+        let full = v >= 1.0;
+        let src_x = if full { 0.0 } else { 12.0 };
+        // Ikon setengah: digambar penuh tapi lebih redup
+        let tint = if !full && v > 0.0 {
+            Color::new(1.0, 0.85, 0.6, 1.0)
+        } else {
+            WHITE
+        };
+        let src_x = if v > 0.0 { 0.0 } else { src_x };
+
+        draw_texture_ex(
+            &art.hunger,
+            x + i as f32 * 10.0 * px,
+            y,
+            tint,
+            DrawTextureParams {
+                dest_size: Some(vec2(12.0 * px, 12.0 * px)),
+                source: Some(Rect::new(src_x, 0.0, 12.0, 12.0)),
+                ..Default::default()
+            },
+        );
+    }
+}

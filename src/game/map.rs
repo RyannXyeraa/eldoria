@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use macroquad::prelude::*;
 
 use crate::art::*;
+use crate::entities::animal::AnimalKind;
 use crate::entities::npc::NpcKind;
 use crate::game::view::View;
 use crate::items::{Item, Stack};
@@ -23,19 +24,30 @@ pub enum Tile {
     Door,
     Chest,
     Rock,
+    DoorOpen,
+    Workbench,
+    Furnace,
 }
 
 impl Tile {
     pub fn solid(self) -> bool {
         matches!(
             self,
-            Tile::Tree | Tile::Water | Tile::Wall | Tile::Planks | Tile::Chest | Tile::Rock
+            Tile::Tree
+                | Tile::Water
+                | Tile::Wall
+                | Tile::Planks
+                | Tile::Chest
+                | Tile::Rock
+                | Tile::Door
+                | Tile::Workbench
+                | Tile::Furnace
         )
     }
 
     /// Penghalang untuk menentukan ruangan tertutup (pintu dianggap tertutup).
     pub fn barrier(self) -> bool {
-        matches!(self, Tile::Wall | Tile::Planks | Tile::Door)
+        matches!(self, Tile::Wall | Tile::Planks | Tile::Door | Tile::DoorOpen)
     }
 
     /// Tile yang boleh ditimpa saat menaruh block.
@@ -57,6 +69,8 @@ pub struct BreakInfo {
     pub item: Item,
     pub count: u16,
     pub time: f32,
+    /// Tingkat beliung minimum (-1 = tangan kosong boleh).
+    pub need: i32,
     pub becomes: Tile,
     pub color: Color,
 }
@@ -70,6 +84,7 @@ pub struct Map {
     /// Titik muncul slime, dalam piksel dunia.
     pub spawns: Vec<Vec2>,
     pub npc_spawns: Vec<(NpcKind, Vec2)>,
+    pub animal_spawns: Vec<(AnimalKind, Vec2)>,
     pub chests: HashMap<(i32, i32), Vec<Option<Stack>>>,
     pub roofs_dirty: bool,
     /// Per tile: id ruangan tertutup (hanya untuk tile bagian dalam), -1 = tidak ada.
@@ -228,8 +243,11 @@ impl Map {
                 (Item::Coin, 3),
                 (Item::Potion, 1),
                 (Item::Door, 1),
+                (Item::Apple, 3),
             ]),
         );
+        tiles[at(9, 7)] = Tile::Furnace;
+        tiles[at(9, 10)] = Tile::Workbench;
         tiles[at(31, 22)] = Tile::Chest;
         chests.insert(
             (31, 22),
@@ -271,7 +289,65 @@ impl Map {
         let npc_spawns = vec![
             (NpcKind::Elder, vec2(15.0 * TILE + 8.0, 13.0 * TILE + 12.0)),
             (NpcKind::Merchant, vec2(8.0 * TILE + 8.0, 8.0 * TILE + 12.0)),
+            (NpcKind::Fisherman, vec2(27.0 * TILE + 8.0, 14.0 * TILE + 12.0)),
+            (NpcKind::Blacksmith, vec2(36.0 * TILE + 8.0, 17.0 * TILE + 12.0)),
+            (NpcKind::Hunter, vec2(20.0 * TILE + 8.0, 24.0 * TILE + 12.0)),
+            (NpcKind::Child, vec2(10.0 * TILE + 8.0, 13.0 * TILE + 12.0)),
         ];
+
+        // Bersihkan area di sekitar NPC supaya tidak terjebak di pohon / batu
+        for (_, p) in &npc_spawns {
+            let cx = (p.x / TILE).floor() as i32;
+            let cy = (p.y / TILE).floor() as i32;
+            for oy in -1..=1 {
+                for ox in -1..=1 {
+                    let (x, y) = (cx + ox, cy + oy);
+                    if matches!(tiles[at(x, y)], Tile::Tree | Tile::Rock | Tile::Water) {
+                        tiles[at(x, y)] = Tile::Grass;
+                    }
+                }
+            }
+        }
+
+        // Hewan buruan: kelinci di dekat pohon, rusa di hutan yang lebih dalam
+        let mut animal_spawns: Vec<(AnimalKind, Vec2)> = Vec::new();
+        let mut j = 0;
+        while animal_spawns.len() < 12 && j < 6000 {
+            let x = 3 + (hash(j, 21, 77) % (w as u32 - 6)) as i32;
+            let y = 3 + (hash(j, 22, 77) % (h as u32 - 6)) as i32;
+            j += 1;
+
+            let dist = (((x - start_tile.0).pow(2) + (y - start_tile.1).pow(2)) as f32).sqrt();
+            if dist < 7.0 || tiles[at(x, y)].solid() {
+                continue;
+            }
+
+            let mut trees = 0;
+            for oy in -2..=2 {
+                for ox in -2..=2 {
+                    if tiles[at(x + ox, y + oy)] == Tile::Tree {
+                        trees += 1;
+                    }
+                }
+            }
+            if trees < 4 {
+                continue;
+            }
+
+            let p = vec2(x as f32 * TILE + 8.0, y as f32 * TILE + 12.0);
+            if animal_spawns.iter().any(|(_, s)| s.distance(p) < 48.0)
+                || spawns.iter().any(|s| s.distance(p) < 40.0)
+            {
+                continue;
+            }
+
+            let kind = if animal_spawns.len() % 3 == 2 {
+                AnimalKind::Deer
+            } else {
+                AnimalKind::Rabbit
+            };
+            animal_spawns.push((kind, p));
+        }
 
         let mut map = Map {
             w,
@@ -280,6 +356,7 @@ impl Map {
             start: vec2(13.0 * TILE, 16.0 * TILE),
             spawns,
             npc_spawns,
+            animal_spawns,
             chests,
             roofs_dirty: true,
             interior: Vec::new(),
@@ -322,49 +399,40 @@ impl Map {
 
         let c = |r: u8, g: u8, b: u8| Color::from_rgba(r, g, b, 255);
 
+        let bi = |item: Item, count: u16, time: f32, need: i32, becomes: Tile, color: Color| {
+            Some(BreakInfo {
+                item,
+                count,
+                time,
+                need,
+                becomes,
+                color,
+            })
+        };
+
         match self.get(x, y) {
-            Tile::Tree => Some(BreakInfo {
-                item: Item::Wood,
-                count: 2,
-                time: 1.2,
-                becomes: Tile::Grass,
-                color: c(70, 130, 70),
-            }),
-            Tile::Rock => Some(BreakInfo {
-                item: Item::Stone,
-                count: 2,
-                time: 1.0,
-                becomes: Tile::Grass,
-                color: c(150, 150, 164),
-            }),
-            Tile::Wall => Some(BreakInfo {
-                item: Item::Stone,
-                count: 1,
-                time: 1.4,
-                becomes: Tile::Floor,
-                color: c(130, 130, 148),
-            }),
-            Tile::Planks => Some(BreakInfo {
-                item: Item::Wood,
-                count: 1,
-                time: 0.7,
-                becomes: Tile::Grass,
-                color: c(160, 112, 70),
-            }),
-            Tile::Door => Some(BreakInfo {
-                item: Item::Door,
-                count: 1,
-                time: 0.4,
-                becomes: Tile::Path,
-                color: c(150, 104, 62),
-            }),
-            Tile::WoodFloor => Some(BreakInfo {
-                item: Item::WoodFloor,
-                count: 1,
-                time: 0.25,
-                becomes: Tile::Grass,
-                color: c(180, 136, 90),
-            }),
+            Tile::Tree => bi(Item::Wood, 2, 1.2, -1, Tile::Grass, c(70, 130, 70)),
+            Tile::Rock => bi(Item::Stone, 2, 1.0, 0, Tile::Grass, c(150, 150, 164)),
+            Tile::Wall => bi(Item::Stone, 1, 1.4, 0, Tile::Floor, c(130, 130, 148)),
+            Tile::Planks => bi(Item::Wood, 1, 0.7, -1, Tile::Grass, c(160, 112, 70)),
+            Tile::Door | Tile::DoorOpen => {
+                bi(Item::Door, 1, 0.5, -1, Tile::Path, c(150, 104, 62))
+            }
+            Tile::WoodFloor => bi(Item::WoodFloor, 1, 0.25, -1, Tile::Grass, c(180, 136, 90)),
+            Tile::Workbench => bi(Item::Workbench, 1, 0.8, -1, Tile::WoodFloor, c(170, 120, 72)),
+            Tile::Furnace => bi(Item::Furnace, 1, 1.0, 0, Tile::WoodFloor, c(120, 120, 136)),
+            Tile::Chest => {
+                let empty = self
+                    .chests
+                    .get(&(x, y))
+                    .map(|v| v.iter().all(|s| s.is_none()))
+                    .unwrap_or(true);
+                if empty {
+                    bi(Item::Chest, 1, 0.8, -1, Tile::WoodFloor, c(170, 120, 72))
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -460,7 +528,7 @@ impl Map {
         // Atap menutupi bagian dalam + dinding yang menempel (kecuali pintu)
         let mut roof = interior.clone();
         for i in 0..n {
-            if !self.tiles[i].barrier() || self.tiles[i] == Tile::Door {
+            if !self.tiles[i].barrier() || matches!(self.tiles[i], Tile::Door | Tile::DoorOpen) {
                 continue;
             }
 
@@ -530,7 +598,7 @@ impl Map {
 
     pub fn draw_ground(&self, view: &View, art: &Art, time: f64) {
         let (x0, y0, x1, y1) = self.visible(view, 0);
-        let water_frame = ((time * 1.5) as i32) % 2;
+        let water_frame = ((time * 2.4) as usize) % 4;
         let size = TILE * view.scale;
 
         for ty in y0..=y1 {
@@ -540,20 +608,17 @@ impl Map {
                     Tile::Grass2 => T_GRASS2,
                     Tile::Flower => T_FLOWER,
                     Tile::Path => T_PATH,
-                    Tile::Water => {
-                        if water_frame == 0 {
-                            T_WATER0
-                        } else {
-                            T_WATER1
-                        }
-                    }
+                    Tile::Water => [T_WATER0, T_WATER1, T_WATER2, T_WATER3][water_frame],
                     Tile::Wall => T_WALL,
                     Tile::Floor => T_FLOOR,
                     Tile::Planks => T_PLANKS,
                     Tile::WoodFloor => T_WOODFLOOR,
                     Tile::Door => T_DOOR,
+                    Tile::DoorOpen => T_DOOR_OPEN,
                     Tile::Chest => T_CHEST,
                     Tile::Rock => T_ROCK,
+                    Tile::Workbench => T_WORKBENCH,
+                    Tile::Furnace => T_FURNACE,
                 };
 
                 let s = view.to_screen(vec2(tx as f32 * TILE, ty as f32 * TILE));
@@ -567,6 +632,75 @@ impl Map {
                         ..Default::default()
                     },
                 );
+            }
+        }
+
+        // Efek tambahan: air (busa tepi, kedalaman, kilau) dan api tungku
+        let t = time as f32;
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                let x = tx as f32 * TILE;
+                let y = ty as f32 * TILE;
+
+                match self.get(tx, ty) {
+                    Tile::Water => self.draw_water_fx(view, tx, ty, x, y, t),
+                    Tile::Furnace => {
+                        let k = ((t * 9.0) as i32 + tx * 3 + ty) % 3;
+                        let (fx, fy) = match k {
+                            0 => (7.0, 9.0),
+                            1 => (8.0, 8.0),
+                            _ => (6.0, 9.0),
+                        };
+                        view.fill(x + fx, y + fy, 2.0, 3.0, Color::from_rgba(255, 200, 70, 255));
+                        view.fill(x + fx, y + fy + 2.0, 2.0, 1.0, Color::from_rgba(255, 120, 40, 255));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn draw_water_fx(&self, view: &View, tx: i32, ty: i32, x: f32, y: f32, t: f32) {
+        let water = |dx: i32, dy: i32| self.get(tx + dx, ty + dy) == Tile::Water;
+        let pulse = 0.55 + 0.25 * (t * 2.2 + (tx + ty) as f32 * 0.7).sin();
+        let foam = Color::new(0.92, 0.97, 1.0, pulse);
+        let foam2 = Color::new(0.80, 0.92, 1.0, pulse * 0.55);
+
+        // Busa tipis di tepi yang berbatasan dengan daratan
+        if !water(0, -1) {
+            view.fill(x, y, TILE, 1.0, foam);
+            view.fill(x, y + 1.0, TILE, 1.0, foam2);
+        }
+        if !water(0, 1) {
+            view.fill(x, y + TILE - 1.0, TILE, 1.0, foam);
+            view.fill(x, y + TILE - 2.0, TILE, 1.0, foam2);
+        }
+        if !water(-1, 0) {
+            view.fill(x, y, 1.0, TILE, foam);
+            view.fill(x + 1.0, y, 1.0, TILE, foam2);
+        }
+        if !water(1, 0) {
+            view.fill(x + TILE - 1.0, y, 1.0, TILE, foam);
+            view.fill(x + TILE - 2.0, y, 1.0, TILE, foam2);
+        }
+
+        // Air yang jauh dari tepi tampak lebih dalam (lebih gelap)
+        let deep = water(-1, 0) && water(1, 0) && water(0, -1) && water(0, 1);
+        if deep {
+            let very = water(-1, -1) && water(1, -1) && water(-1, 1) && water(1, 1);
+            let a = if very { 0.20 } else { 0.10 };
+            view.fill(x, y, TILE, TILE, Color::new(0.0, 0.05, 0.2, a));
+        }
+
+        // Kilau cahaya yang berkedip di permukaan
+        let slot = (t * 3.0) as i32;
+        let h = hash(tx, ty, 300 + slot);
+        if h % 9 == 0 {
+            let sx = (h / 9 % 13) as f32 + 1.0;
+            let sy = (h / 127 % 13) as f32 + 1.0;
+            view.fill(x + sx, y + sy, 1.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.85));
+            if h % 2 == 0 {
+                view.fill(x + sx + 1.0, y + sy, 1.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.45));
             }
         }
     }

@@ -133,18 +133,18 @@ pub fn settings_panel(input: &Input, s: &mut Settings, title: &str) -> bool {
 
     dim();
     let pw = (sh * 1.25).min(sw * 0.94);
-    let ph = sh * 0.8;
+    let ph = sh * 0.9;
     let px = (sw - pw) / 2.0;
     let py = (sh - ph) / 2.0;
     panel(Rect::new(px, py, pw, ph));
 
-    text_center_x(title, sw / 2.0, py + sh * 0.12, sh * 0.075, gold());
+    text_center_x(title, sw / 2.0, py + sh * 0.11, sh * 0.07, gold());
 
-    let rh = sh * 0.115;
+    let rh = sh * 0.095;
     let bw = pw * 0.36;
     let label_x = px + pw * 0.06;
     let btn_x = px + pw - bw - pw * 0.06;
-    let mut y = py + sh * 0.2;
+    let mut y = py + sh * 0.16;
 
     text_shadow("Tampilkan FPS", label_x, y + rh * 0.65, rh * 0.4, WHITE);
     let fps_label = if s.show_fps { "Ya" } else { "Tidak" };
@@ -152,16 +152,24 @@ pub fn settings_panel(input: &Input, s: &mut Settings, title: &str) -> bool {
         s.show_fps = !s.show_fps;
     }
 
-    y += rh * 1.25;
+    y += rh * 1.2;
     text_shadow("Ukuran kontrol", label_x, y + rh * 0.65, rh * 0.4, WHITE);
     if button(input, Rect::new(btn_x, y, bw, rh), s.ctrl_label(), true) {
         s.ctrl_size = (s.ctrl_size + 1) % 3;
     }
 
-    y += rh * 1.25;
+    y += rh * 1.2;
     text_shadow("Zoom kamera", label_x, y + rh * 0.65, rh * 0.4, WHITE);
     if button(input, Rect::new(btn_x, y, bw, rh), s.zoom_label(), true) {
         s.zoom = if s.zoom >= 1 { -1 } else { s.zoom + 1 };
+    }
+
+    y += rh * 1.2;
+    text_shadow("Volume suara", label_x, y + rh * 0.65, rh * 0.4, WHITE);
+    if button(input, Rect::new(btn_x, y, bw, rh), s.sound_label(), true) {
+        s.sound = (s.sound + 1) % 4;
+        crate::audio::set_volume(s.volume());
+        crate::audio::play(crate::audio::Sfx::Pickup);
     }
 
     y += rh * 1.5;

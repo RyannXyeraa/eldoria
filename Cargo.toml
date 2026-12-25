@@ -6,6 +6,11 @@ description = "Eldoria - A 2D Fantasy RPG"
 authors = ["Rian"]
 license = "MIT"
 
+[features]
+# Suara sintetis. Kalau build Android bermasalah karena audio, ganti jadi: default = []
+default = ["sound"]
+sound = ["macroquad/audio"]
+
 [dependencies]
 macroquad = "0.4.16"
 

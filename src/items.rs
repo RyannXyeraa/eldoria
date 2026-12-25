@@ -10,27 +10,47 @@ pub enum Item {
     WoodFloor,
     Coin,
     Potion,
+    Apple,
+    RawFish,
+    CookedFish,
+    RawMeat,
+    CookedMeat,
+    FishingRod,
+    WoodSword,
+    StoneSword,
+    WoodPickaxe,
+    StonePickaxe,
+    Workbench,
+    Furnace,
+    Chest,
 }
 
-pub const ALL_ITEMS: [Item; 6] = [
+pub const ALL_ITEMS: [Item; 19] = [
     Item::Wood,
     Item::Stone,
     Item::Door,
     Item::WoodFloor,
     Item::Coin,
     Item::Potion,
+    Item::Apple,
+    Item::RawFish,
+    Item::CookedFish,
+    Item::RawMeat,
+    Item::CookedMeat,
+    Item::FishingRod,
+    Item::WoodSword,
+    Item::StoneSword,
+    Item::WoodPickaxe,
+    Item::StonePickaxe,
+    Item::Workbench,
+    Item::Furnace,
+    Item::Chest,
 ];
 
 impl Item {
+    /// Urutan harus sama dengan `ALL_ITEMS` dan dengan ikon di `art.rs`.
     pub fn index(self) -> usize {
-        match self {
-            Item::Wood => 0,
-            Item::Stone => 1,
-            Item::Door => 2,
-            Item::WoodFloor => 3,
-            Item::Coin => 4,
-            Item::Potion => 5,
-        }
+        self as usize
     }
 
     pub fn name(self) -> &'static str {
@@ -41,6 +61,19 @@ impl Item {
             Item::WoodFloor => "Lantai Kayu",
             Item::Coin => "Koin",
             Item::Potion => "Ramuan",
+            Item::Apple => "Apel",
+            Item::RawFish => "Ikan Mentah",
+            Item::CookedFish => "Ikan Bakar",
+            Item::RawMeat => "Daging Mentah",
+            Item::CookedMeat => "Daging Bakar",
+            Item::FishingRod => "Pancing",
+            Item::WoodSword => "Pedang Kayu",
+            Item::StoneSword => "Pedang Batu",
+            Item::WoodPickaxe => "Beliung Kayu",
+            Item::StonePickaxe => "Beliung Batu",
+            Item::Workbench => "Meja Kerja",
+            Item::Furnace => "Tungku",
+            Item::Chest => "Peti",
         }
     }
 
@@ -51,7 +84,22 @@ impl Item {
             Item::Stone => Some(Tile::Wall),
             Item::Door => Some(Tile::Door),
             Item::WoodFloor => Some(Tile::WoodFloor),
-            Item::Coin | Item::Potion => None,
+            Item::Workbench => Some(Tile::Workbench),
+            Item::Furnace => Some(Tile::Furnace),
+            Item::Chest => Some(Tile::Chest),
+            _ => None,
+        }
+    }
+
+    /// (isi perut, darah) kalau item bisa dimakan.
+    pub fn food(self) -> Option<(f32, i32)> {
+        match self {
+            Item::Apple => Some((3.0, 0)),
+            Item::RawFish => Some((2.0, 0)),
+            Item::RawMeat => Some((2.0, 0)),
+            Item::CookedFish => Some((8.0, 1)),
+            Item::CookedMeat => Some((10.0, 1)),
+            _ => None,
         }
     }
 }
@@ -172,21 +220,203 @@ impl Inventory {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Station {
+    Hand,
+    Workbench,
+    Furnace,
+}
+
+impl Station {
+    pub fn title(self) -> &'static str {
+        match self {
+            Station::Hand => "Kerajinan",
+            Station::Workbench => "Meja Kerja",
+            Station::Furnace => "Tungku",
+        }
+    }
+}
+
 pub struct Recipe {
+    pub station: Station,
     pub name: &'static str,
-    pub cost: (Item, u16),
+    pub cost: &'static [(Item, u16)],
     pub result: (Item, u16),
 }
 
-pub static RECIPES: [Recipe; 2] = [
+impl Recipe {
+    pub fn cost_label(&self) -> String {
+        let parts: Vec<String> = self
+            .cost
+            .iter()
+            .map(|(it, n)| format!("{} {}", n, it.name()))
+            .collect();
+        parts.join(" + ")
+    }
+}
+
+pub static RECIPES: [Recipe; 12] = [
     Recipe {
+        station: Station::Hand,
         name: "Pintu",
-        cost: (Item::Wood, 3),
+        cost: &[(Item::Wood, 3)],
         result: (Item::Door, 1),
     },
     Recipe {
+        station: Station::Hand,
         name: "Lantai Kayu x2",
-        cost: (Item::Wood, 1),
+        cost: &[(Item::Wood, 1)],
         result: (Item::WoodFloor, 2),
     },
+    Recipe {
+        station: Station::Hand,
+        name: "Meja Kerja",
+        cost: &[(Item::Wood, 8)],
+        result: (Item::Workbench, 1),
+    },
+    Recipe {
+        station: Station::Hand,
+        name: "Beliung Kayu",
+        cost: &[(Item::Wood, 5)],
+        result: (Item::WoodPickaxe, 1),
+    },
+    Recipe {
+        station: Station::Workbench,
+        name: "Pedang Kayu",
+        cost: &[(Item::Wood, 4)],
+        result: (Item::WoodSword, 1),
+    },
+    Recipe {
+        station: Station::Workbench,
+        name: "Beliung Batu",
+        cost: &[(Item::Stone, 3), (Item::Wood, 2)],
+        result: (Item::StonePickaxe, 1),
+    },
+    Recipe {
+        station: Station::Workbench,
+        name: "Pedang Batu",
+        cost: &[(Item::Stone, 3), (Item::Wood, 2)],
+        result: (Item::StoneSword, 1),
+    },
+    Recipe {
+        station: Station::Workbench,
+        name: "Pancing",
+        cost: &[(Item::Wood, 4)],
+        result: (Item::FishingRod, 1),
+    },
+    Recipe {
+        station: Station::Workbench,
+        name: "Peti",
+        cost: &[(Item::Wood, 8)],
+        result: (Item::Chest, 1),
+    },
+    Recipe {
+        station: Station::Workbench,
+        name: "Tungku",
+        cost: &[(Item::Stone, 8)],
+        result: (Item::Furnace, 1),
+    },
+    Recipe {
+        station: Station::Furnace,
+        name: "Ikan Bakar",
+        cost: &[(Item::RawFish, 1), (Item::Wood, 1)],
+        result: (Item::CookedFish, 1),
+    },
+    Recipe {
+        station: Station::Furnace,
+        name: "Daging Bakar",
+        cost: &[(Item::RawMeat, 1), (Item::Wood, 1)],
+        result: (Item::CookedMeat, 1),
+    },
 ];
+
+// ---------------------------------------------------------------------------
+// Senjata / alat
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SwingKind {
+    /// Tangan kosong: pukulan lurus.
+    Fist,
+    /// Alat/senjata yang diayun melengkung dari sisi ke sisi.
+    Arc,
+    /// Item lain (block dll): disodorkan ke depan.
+    Thrust,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Weapon {
+    pub damage: i32,
+    pub cooldown: f32,
+    pub swing_time: f32,
+    /// Setengah ukuran area serang (piksel dunia).
+    pub reach: f32,
+    /// Tingkat beliung (-1 = tanpa beliung).
+    pub tier: i32,
+    /// Pengali kecepatan menambang.
+    pub mine_speed: f32,
+    pub kind: SwingKind,
+    /// Tampilkan efek tebasan pedang.
+    pub slash: bool,
+}
+
+pub fn weapon_of(item: Option<Item>) -> Weapon {
+    let base = Weapon {
+        damage: 1,
+        cooldown: 0.40,
+        swing_time: 0.24,
+        reach: 9.0,
+        tier: -1,
+        mine_speed: 1.0,
+        kind: SwingKind::Fist,
+        slash: false,
+    };
+
+    match item {
+        None => base,
+        Some(Item::WoodSword) => Weapon {
+            damage: 2,
+            cooldown: 0.34,
+            reach: 14.0,
+            kind: SwingKind::Arc,
+            slash: true,
+            ..base
+        },
+        Some(Item::StoneSword) => Weapon {
+            damage: 3,
+            cooldown: 0.36,
+            reach: 15.0,
+            kind: SwingKind::Arc,
+            slash: true,
+            ..base
+        },
+        Some(Item::WoodPickaxe) => Weapon {
+            damage: 1,
+            cooldown: 0.42,
+            reach: 11.0,
+            tier: 0,
+            mine_speed: 1.8,
+            kind: SwingKind::Arc,
+            ..base
+        },
+        Some(Item::StonePickaxe) => Weapon {
+            damage: 2,
+            cooldown: 0.40,
+            reach: 11.0,
+            tier: 1,
+            mine_speed: 2.6,
+            kind: SwingKind::Arc,
+            ..base
+        },
+        Some(Item::FishingRod) => Weapon {
+            kind: SwingKind::Arc,
+            reach: 11.0,
+            ..base
+        },
+        Some(_) => Weapon {
+            kind: SwingKind::Thrust,
+            reach: 10.0,
+            ..base
+        },
+    }
+}

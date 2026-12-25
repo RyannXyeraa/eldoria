@@ -30,6 +30,7 @@ impl App {
     }
 
     pub fn frame(&mut self, dt: f32) {
+        crate::audio::set_volume(self.settings.volume());
         let input = Input::new();
         let mut next: Option<Scene> = None;
 

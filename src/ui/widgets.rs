@@ -101,7 +101,11 @@ pub fn button(input: &Input, r: Rect, label: &str, enabled: bool) -> bool {
     };
     text_in_rect(r, label, r.h * 0.42, tc);
 
-    enabled && input.tapped(r)
+    let hit = enabled && input.tapped(r);
+    if hit {
+        crate::audio::play(crate::audio::Sfx::Click);
+    }
+    hit
 }
 
 /// Pecah teks menjadi beberapa baris sesuai lebar maksimum.

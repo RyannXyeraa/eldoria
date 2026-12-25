@@ -24,6 +24,7 @@ pub struct Controls {
     pub direction: Vec2,
     pub action_pressed: bool,
     pub action_held: bool,
+    pub action_released: bool,
     pub place_pressed: bool,
     pub place_held: bool,
 }
@@ -39,6 +40,7 @@ impl Controls {
             direction: Vec2::ZERO,
             action_pressed: false,
             action_held: false,
+            action_released: false,
             place_pressed: false,
             place_held: false,
         }
@@ -52,11 +54,13 @@ impl Controls {
         self.direction = Vec2::ZERO;
         self.action_pressed = false;
         self.action_held = false;
+        self.action_released = false;
         self.place_pressed = false;
         self.place_held = false;
     }
 
     pub fn update(&mut self, ptrs: &[Pointer], layout: &Layout) {
+        let was_held = self.action_held;
         self.action_pressed = false;
         self.place_pressed = false;
 
@@ -138,6 +142,7 @@ impl Controls {
         }
 
         self.action_held = self.action_id.is_some() || key_action;
+        self.action_released = was_held && !self.action_held;
         self.place_held = self.place_id.is_some();
     }
 

@@ -1,5 +1,6 @@
 mod app;
 mod art;
+mod audio;
 mod entities;
 mod game;
 mod items;
@@ -21,6 +22,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    audio::init().await;
     let mut app = App::new();
 
     loop {
